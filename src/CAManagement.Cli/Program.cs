@@ -13,7 +13,8 @@ app.Configure(config =>
     config.SetExceptionHandler((exception, _) =>
     {
         AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(exception.GetBaseException().Message)}");
-        return 1;
+        // The ONE failure-to-exit-code mapping (core ADRs 1130/1137): every failure of every command passes here.
+        return CliExit.CodeFor(exception);
     });
 
     config.AddCommand<InfoCommand>("info")
