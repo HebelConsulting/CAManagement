@@ -14,6 +14,8 @@ jobs:
   build-test:
     name: build & test (linux)
     runs-on: ubuntu-latest
+    env:
+      NuGetPackageSourceCredentials_github: "Username=x;Password=${{ secrets.GITHUB_TOKEN }}"
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +23,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+
+      # Every dotnet command, because the exit-code leaf (Alcifra.ExitCodes) is private on GitHub Packages and the
+      # advisory scan re-reads the graph: this repository holds the package's Actions read grant and the workflow's
+      # own token authenticates it. A NEW private package needs that grant too, or restore answers 403 (NU1301).
 
       - name: Install SoftHSM2
         run: |

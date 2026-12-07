@@ -374,6 +374,22 @@ shown as structure with its KDF parameters; secrets stay opaque.
 
 ---
 
+## The `caconsole` exit codes
+
+`caconsole` follows the family's exit-status contract (core ADR 1130; the numbers live in the shared
+`Alcifra.ExitCodes` package, core ADR 1137): **0 on success, and a distinct number for every failure scenario**.
+Spectre routes every command's exception through ONE handler that returns the classification (`CliExit.CodeFor`),
+pinned by `CliExitCodeTests`.
+
+| Code | Meaning | Examples |
+|---|---|---|
+| 0 | The command did what was asked. | a token initialised, a certificate issued, an ASN.1 tree printed |
+| 2 | The command line was wrong. | an unknown command or option, a missing setting |
+| 3 | The service could not be REACHED. | an HTTP OCSP mode whose endpoint does not answer |
+| 4 | The operation failed and the reason is printed above. | a token/PIN refusal, a missing CA state file, an unwritable certificate |
+| 5 | An unexpected error — a bug. | — |
+| 130 / 143 | Interrupted by SIGINT / SIGTERM (`128 + N`, the POSIX convention). | Ctrl+C |
+
 ## Using the libraries
 
 The packages are published to **nuget.org** and **GitHub Packages** on every push to `main` that bumps the

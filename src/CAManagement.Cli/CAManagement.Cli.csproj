@@ -35,6 +35,12 @@
     </PropertyGroup>
 
     <ItemGroup>
+    <!-- The family's exit codes (core ADRs 1130/1137): one number per failure scenario, shared by every tool. -->
+    <PackageReference Include="Alcifra.ExitCodes" Version="1.0.244" />
+    <!-- The mapping test pins the classification. -->
+    <InternalsVisibleTo Include="CAManagement.Tests" />
+  </ItemGroup>
+  <ItemGroup>
         <PackageReference Include="Spectre.Console.Cli" Version="0.55.0" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.10" />
     </ItemGroup>
