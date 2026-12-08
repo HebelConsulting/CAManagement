@@ -10,6 +10,9 @@ jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 30
+    # Same private-feed restore as ci.yml: the shared exit-code leaf authenticates with the workflow token only.
+    env:
+      NuGetPackageSourceCredentials_github: "Username=x;Password=${{ secrets.GITHUB_TOKEN }}"
     steps:
       - uses: actions/checkout@v4
 
