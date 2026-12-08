@@ -1,0 +1,14 @@
+# The output-grep gate inventory (#2592, core ADR 1130): hash<TAB>path<TAB>decision<TAB>text.
+# A gate reads a command's EXIT STATUS, never the wording it prints. A NEW site fails GrepGateRatchetTests
+# until it is classified here; a converted site's row is removed in the same change. Decisions:
+#   open                  — to classify
+#   convert               — replace the grep with an exit-code gate (then delete the row)
+#   keep: content assertion — asserts WHAT a documented output says (a protocol response, a signing authority)
+#   keep: structured value  — parses a documented machine value (a raw extract, --json)
+#   keep: filter            — filters a listing; decides nothing
+#   keep: file content      — reads a file, not a command's output
+#   keep: observation       — printed for a human, failure tolerated
+#
+# The one site this repository had — publish-packages.yml probing the NuGet flat-container versions with grep —
+# was converted to jq in the same change that introduced this inventory (#2592), so the list starts empty and
+# only guards what is added later.

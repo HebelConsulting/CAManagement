@@ -79,7 +79,10 @@ jobs:
             id=$(basename "$nupkg" ".$version.nupkg" | tr '[:upper:]' '[:lower:]')
             published=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
               "https://nuget.pkg.github.com/HebelConsulting/download/$id/index.json" || true)
-            if printf '%s' "$published" | grep -q "\"$version\""; then
+            # The flat-container index is a documented JSON document, so ask it with jq and branch on its EXIT
+            # STATUS (core ADR 1130, #2592) — never on wording. A failed request or an unknown package id does
+            # not answer with JSON, jq fails, and the package counts as new, which is correct.
+            if printf '%s' "$published" | jq -e --arg v "$version" '.versions | index($v) != null' >/dev/null 2>&1; then
               already="$already $id"
             else
               fresh=$((fresh + 1))
