@@ -51,6 +51,12 @@ jobs:
     runs-on: ubuntu-latest
     # Must match the environment pinned in the nuget.org trusted-publishing policy.
     environment: public
+    # Pack restores the private exit-code leaf (nuget.config maps Alcifra.ExitCodes to the github feed), which only
+    # authenticates with the workflow token supplied here — exactly as ci.yml does. Without it every push to main
+    # failed at Pack with NU1301 401, silently publishing nothing (found 2026-12-08 on the first publish run after
+    # the shared package entered the solution).
+    env:
+      NuGetPackageSourceCredentials_github: "Username=x;Password=${{ secrets.GITHUB_TOKEN }}"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
