@@ -54,6 +54,21 @@ public sealed partial class Pkcs11Library
     private delegate CK_RV CkDestroyObjectDelegate(NativeULong session, NativeULong objectHandle);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate CK_RV CkWrapKeyDelegate(
+        NativeULong session, ref CK_MECHANISM mechanism, NativeULong wrappingKey, NativeULong key,
+        [In, Out] byte[]? wrapped, ref NativeULong wrappedLength);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate CK_RV CkUnwrapKeyDelegate(
+        NativeULong session, ref CK_MECHANISM mechanism, NativeULong unwrappingKey,
+        [In, Out] byte[] wrapped, NativeULong wrappedLength, CK_ATTRIBUTE[] template, NativeULong templateCount,
+        out NativeULong key);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate CK_RV CkGenerateKeyDelegate(
+        NativeULong session, ref CK_MECHANISM mechanism, CK_ATTRIBUTE[] template, NativeULong templateCount, out NativeULong key);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate CK_RV CkGenerateKeyPairDelegate(
         NativeULong session, ref CK_MECHANISM mechanism,
         [In] CK_ATTRIBUTE[] publicTemplate, NativeULong publicCount,
@@ -120,6 +135,9 @@ public sealed partial class Pkcs11Library
     private CkSessionHandleDelegate _cLogout = null!;
     private CkCreateObjectDelegate _cCreateObject = null!;
     private CkDestroyObjectDelegate _cDestroyObject = null!;
+    private CkWrapKeyDelegate _cWrapKey = null!;
+    private CkUnwrapKeyDelegate _cUnwrapKey = null!;
+    private CkGenerateKeyDelegate _cGenerateKey = null!;
     private CkGenerateKeyPairDelegate _cGenerateKeyPair = null!;
     private CkDeriveKeyDelegate _cDeriveKey = null!;
 
@@ -162,6 +180,9 @@ public sealed partial class Pkcs11Library
         _cLogout = Bind<CkSessionHandleDelegate>(_functions.C_Logout, nameof(_functions.C_Logout));
         _cCreateObject = Bind<CkCreateObjectDelegate>(_functions.C_CreateObject, nameof(_functions.C_CreateObject));
         _cDestroyObject = Bind<CkDestroyObjectDelegate>(_functions.C_DestroyObject, nameof(_functions.C_DestroyObject));
+        _cGenerateKey = Bind<CkGenerateKeyDelegate>(_functions.C_GenerateKey, nameof(_functions.C_GenerateKey));
+        _cWrapKey = Bind<CkWrapKeyDelegate>(_functions.C_WrapKey, nameof(_functions.C_WrapKey));
+        _cUnwrapKey = Bind<CkUnwrapKeyDelegate>(_functions.C_UnwrapKey, nameof(_functions.C_UnwrapKey));
         _cGenerateKeyPair = Bind<CkGenerateKeyPairDelegate>(_functions.C_GenerateKeyPair, nameof(_functions.C_GenerateKeyPair));
         _cDeriveKey = Bind<CkDeriveKeyDelegate>(_functions.C_DeriveKey, nameof(_functions.C_DeriveKey));
         _cGetAttributeValue = Bind<CkGetAttributeValueDelegate>(_functions.C_GetAttributeValue, nameof(_functions.C_GetAttributeValue));
@@ -278,6 +299,33 @@ public sealed partial class Pkcs11Library
         CheckRv(_cLogin(session, (NativeULong)userType, pin, (NativeULong)(pin?.Length ?? 0)), "C_Login");
 
     internal void Logout(NativeULong session) => CheckRv(_cLogout(session), "C_Logout");
+
+    internal byte[] WrapKey(NativeULong session, CK_MECHANISM mechanism, NativeULong wrappingKey, NativeULong key)
+    {
+        // Length probe, then the real call — the same two-phase shape every variable-length PKCS#11 output uses.
+        NativeULong length = 0;
+        CheckRv(_cWrapKey(session, ref mechanism, wrappingKey, key, null, ref length), "C_WrapKey", CK_RV.CKR_BUFFER_TOO_SMALL);
+
+        var wrapped = new byte[length];
+        CheckRv(_cWrapKey(session, ref mechanism, wrappingKey, key, wrapped, ref length), "C_WrapKey");
+        return wrapped[..(int)length];
+    }
+
+    internal NativeULong UnwrapKey(
+        NativeULong session, CK_MECHANISM mechanism, NativeULong unwrappingKey, byte[] wrapped, CK_ATTRIBUTE[] template)
+    {
+        CheckRv(
+            _cUnwrapKey(session, ref mechanism, unwrappingKey, wrapped, (NativeULong)wrapped.Length,
+                template, (NativeULong)template.Length, out var key),
+            "C_UnwrapKey");
+        return key;
+    }
+
+    internal NativeULong GenerateKey(NativeULong session, CK_MECHANISM mechanism, CK_ATTRIBUTE[] template)
+    {
+        CheckRv(_cGenerateKey(session, ref mechanism, template, (NativeULong)template.Length, out var key), "C_GenerateKey");
+        return key;
+    }
 
     internal (NativeULong publicKey, NativeULong privateKey) GenerateKeyPair(
         NativeULong session, CK_MECHANISM mechanism, CK_ATTRIBUTE[] publicTemplate, CK_ATTRIBUTE[] privateTemplate)
