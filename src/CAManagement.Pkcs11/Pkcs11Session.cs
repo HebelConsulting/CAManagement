@@ -88,6 +88,100 @@ public sealed class Pkcs11Session : IDisposable
         return _library.GenerateKeyPair(Handle, mechanism, [.. publicTemplate], [.. privateTemplate]);
     }
 
+    /// <summary>
+    /// Mints a symmetric AES key (ADR: the PQ at-rest programme, AlcifraPrivate#2710): the KEK that WRAPS other
+    /// key material. AES key wrap (RFC 3394) runs over <c>C_Encrypt</c>/<c>C_Decrypt</c> with
+    /// <see cref="CK_MECHANISM_TYPE.CKM_AES_KEY_WRAP"/> against this one, which is why the template carries
+    /// <c>CKA_ENCRYPT</c>/<c>CKA_DECRYPT</c> and not <c>CKA_WRAP</c>: this wraps BYTES (a private key's encoding), not
+    /// a token key object. Sensitive and non-extractable, like every KEK here.
+    /// </summary>
+    /// <remarks>
+    /// The caller checks <c>CKM_AES_KEY_WRAP</c> on the token first
+    /// (<see cref="Pkcs11Library.GetMechanismInfo(NativeULong, CK_MECHANISM_TYPE)"/>): a token without it fails at the
+    /// first use, which is a later and more expensive place to find out. SoftHSM 2.7 supports it (the tests).
+    /// </remarks>
+    /// <summary>
+    /// Wraps arbitrary bytes with AES key wrap (RFC 3394) under <paramref name="wrappingKey"/> — the bytes ride a
+    /// TEMPORARY session key object (generic secret, extractable only so the wrap can read it, destroyed at once),
+    /// because PKCS#11's AES-KW is a <c>C_WrapKey</c> mechanism and has no encryption form: SoftHSM answers
+    /// <c>C_EncryptInit</c> with <c>CKR_MECHANISM_INVALID</c> (measured, 2026-12-09).
+    /// </summary>
+    public byte[] WrapBytes(byte[] bytes, NativeULong wrappingKey)
+    {
+        using var scope = new NativeAllocationScope();
+        var temporary = _library.CreateObject(Handle,
+        [
+            scope.Attribute(CKA_CLASS, CK_OBJECT_CLASS.CKO_SECRET_KEY),
+            scope.Attribute(CKA_KEY_TYPE, CK_KEY_TYPE.CKK_GENERIC_SECRET),
+            scope.Attribute(CKA_TOKEN, false),
+            scope.Attribute(CKA_EXTRACTABLE, true),
+            scope.Attribute(CKA_VALUE, bytes),
+        ]);
+
+        try
+        {
+            var mechanism = new CK_MECHANISM { Mechanism = CK_MECHANISM_TYPE.CKM_AES_KEY_WRAP };
+            return _library.WrapKey(Handle, mechanism, wrappingKey, temporary);
+        }
+        finally
+        {
+            _library.DestroyObject(Handle, temporary);
+        }
+    }
+
+    /// <summary>The bytes <see cref="WrapBytes"/> wrapped, unwrapped on the token and read back, once.</summary>
+    public byte[] UnwrapBytes(byte[] wrapped, NativeULong unwrappingKey)
+    {
+        using var scope = new NativeAllocationScope();
+        var mechanism = new CK_MECHANISM { Mechanism = CK_MECHANISM_TYPE.CKM_AES_KEY_WRAP };
+        var temporary = _library.UnwrapKey(Handle, mechanism, unwrappingKey, wrapped,
+        [
+            scope.Attribute(CKA_CLASS, CK_OBJECT_CLASS.CKO_SECRET_KEY),
+            scope.Attribute(CKA_KEY_TYPE, CK_KEY_TYPE.CKK_GENERIC_SECRET),
+            scope.Attribute(CKA_TOKEN, false),
+            scope.Attribute(CKA_EXTRACTABLE, true),
+        ]);
+
+        try
+        {
+            return GetAttributeValue(temporary, CK_ATTRIBUTE_TYPE.CKA_VALUE);
+        }
+        finally
+        {
+            _library.DestroyObject(Handle, temporary);
+        }
+    }
+
+    public NativeULong GenerateAesKey(string label, int bits = 256, byte[]? id = null)
+    {
+        if (bits is not (128 or 192 or 256))
+        {
+            throw new ArgumentException($"AES keys are 128, 192 or 256 bits ({bits} asked).", nameof(bits));
+        }
+
+        using var scope = new NativeAllocationScope();
+        var template = new List<CK_ATTRIBUTE>
+        {
+            scope.Attribute(CKA_TOKEN, true),
+            scope.Attribute(CKA_LABEL, label),
+            scope.Attribute(CKA_PRIVATE, true),
+            scope.Attribute(CKA_SENSITIVE, true),
+            scope.Attribute(CKA_EXTRACTABLE, false),
+            scope.Attribute(CKA_VALUE_LEN, (NativeULong)(bits / 8)),
+            scope.Attribute(CKA_ENCRYPT, true),
+            scope.Attribute(CKA_DECRYPT, true),
+        };
+
+        // CKA_ID rides along as for the RSA pairs: the label routes TODAY, the ID is what an ID-addressed consumer finds.
+        if (id is not null)
+        {
+            template.Add(scope.Attribute(CKA_ID, id));
+        }
+
+        var mechanism = new CK_MECHANISM { Mechanism = CK_MECHANISM_TYPE.CKM_AES_KEY_GEN };
+        return _library.GenerateKey(Handle, mechanism, [.. template]);
+    }
+
     /// <param name="usage">What the pair is FOR. <see cref="Pkcs11KeyPairUsage.KeyAgreement"/> swaps
     /// sign/verify for <c>CKA_DERIVE</c>, which <c>C_DeriveKey</c> requires — SoftHSM refuses a derivation
     /// against a key generated without it, so this is not a flag only a strict HSM checks.</param>
