@@ -168,7 +168,7 @@ Every command that touches the HSM shares these options:
 | `revoke` | Record a revocation in the CA state, and with `--manifest` in the enrolment manifest too. |
 | `gen-crl` | Sign a CRL from the CA state. |
 | `ocsp-respond` | Answer OCSP requests (file mode or an HTTP responder). |
-| `yubikey provision` | Prepare a YubiKey end to end: generate a key in the Key Management slot, have the **card** sign a request, issue a decryption certificate and import it. Needs `ykman`. |
+| `yubikey provision` | Prepare a YubiKey end to end: generate a key in the Key Management slot (9d) for decryption, or in the Digital Signature slot (9c) with `--purpose offline-signing`, have the **card** sign a request, issue the certificate and import it. Needs `ykman`. |
 | `mobileconfig` | Build an Apple configuration profile (`.mobileconfig`) from a PKCS#12 identity and/or root certificates — the one-tap install path for Apple devices. No token involved. |
 | `sign` / `verify` | Sign or verify a file with a token key, using multi-part signing for data of any size. |
 
@@ -190,6 +190,34 @@ content, so the certificate carries `keyAgreement` for an EC key or `keyEncipher
 signature-only certificate still decrypts in practice, because neither the token nor most CMS libraries check
 `keyUsage` — so it fails only against consumers that *do* check, and then as a wrong-looking decryption error.
 `emailProtection` is set alongside, which is the other extension a strict S/MIME peer looks at.
+
+### Provisioning an offline-signing key — `--purpose offline-signing`
+
+For offline write-back (core ADR 1230, issue #3090) the card holds a **separate signing-only key** and
+certificate:
+
+```bash
+caconsole yubikey provision --purpose offline-signing --holder anna@acme.test \
+    --token-label ca-token --pin "$CA_PIN" --ca-label ca-root --ca-cert ca.crt \
+    --label "YubiKey 5C" --out-dir ./offline-signing
+```
+
+- **Slot 9c (Digital Signature)** — the default for this purpose. Slot **9a** is PIV Authentication (not a
+  signing slot) and slot **9d** is Key Management (decryption); both are refused.
+- **DigitalSignature only, no extended key usage** — the core's `offline-signing` policy refuses any envelope
+  bit (`keyAgreement`/`keyEncipherment`) and an encryption-only EKU, and the signing profile produces
+  `digitalSignature` alone.
+- **Signing-capable algorithms** — `ECCP256` (default), `ECCP384`, `RSA2048`, `RSA3072` or `RSA4096`; other
+  algorithms (e.g. `x25519`, `ed25519`, `rsa1024`) are refused.
+- **Attestation exports** — after the import, the command writes the slot's PIV attestation
+  (`<stem>-attestation.pem`, via `ykman piv keys attest`) and the token's F9 certificate (`<stem>-f9.pem`,
+  via `ykman piv certificates export f9`) when the card offers them; a card that cannot attest still usable
+  where the tenant admits certificates without attestation.
+- **No `--manifest`** — the enrolment manifest feeds `alcifra certificates import`, which enrols **reader**
+  certificates. Enrol the signing certificate with `alcifra certificates enrol <cert.pem> --purpose
+  offline-signing --device-id <uuid> --device-name "<name>" [--attestation … --attestation-intermediate …
+  --slot 9c]` or in the desktop's *Enrol a certificate…* dialog (tenant setting *Let people enrol an
+  offline-signing certificate*).
 
 **It will not quietly destroy a key.** Where the slot is occupied the command prints what is there and stops:
 
