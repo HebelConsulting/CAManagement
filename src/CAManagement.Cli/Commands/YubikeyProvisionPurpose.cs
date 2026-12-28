@@ -24,10 +24,11 @@ public enum YubikeyProvisionPurpose
 /// the login slot, whose certificates carry clientAuth — and is never a signing slot for this purpose.
 /// </para>
 /// <para>
-/// <b>The manifest stays reader-only.</b> <c>alcifra certificates import</c> enrols manifest rows as reader
-/// certificates, so writing an offline-signing row there would build a file whose import is guaranteed to be
-/// refused; an administrator enrols the signing certificate with <c>alcifra certificates enrol --purpose
-/// offline-signing</c> or the desktop's self-enrolment dialog instead.
+/// <b>A manifest row can now carry its purpose.</b> Reader rows omit <c>purpose</c> (the original shape);
+/// offline-signing rows carry <c>"purpose": "offline-signing"</c>. <c>alcifra certificates import</c> enrols
+/// reader rows only and skips the others, so the record is complete without mis-enrolling a signing key as a
+/// reader; an administrator enrols the signing certificate with <c>alcifra certificates enrol --purpose
+/// offline-signing</c> or the desktop's self-enrolment dialog.
 /// </para>
 /// </remarks>
 public static class YubikeyProvisioning

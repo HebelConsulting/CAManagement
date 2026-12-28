@@ -213,11 +213,11 @@ caconsole yubikey provision --purpose offline-signing --holder anna@acme.test \
   (`<stem>-attestation.pem`, via `ykman piv keys attest`) and the token's F9 certificate (`<stem>-f9.pem`,
   via `ykman piv certificates export f9`) when the card offers them; a card that cannot attest still usable
   where the tenant admits certificates without attestation.
-- **No `--manifest`** — the enrolment manifest feeds `alcifra certificates import`, which enrols **reader**
-  certificates. Enrol the signing certificate with `alcifra certificates enrol <cert.pem> --purpose
-  offline-signing --device-id <uuid> --device-name "<name>" [--attestation … --attestation-intermediate …
-  --slot 9c]` or in the desktop's *Enrol a certificate…* dialog (tenant setting *Let people enrol an
-  offline-signing certificate*).
+- **Manifest row** — `--manifest` records the issuance with `"purpose": "offline-signing"`. The reader bulk
+  import (`alcifra certificates import`) skips such a row rather than enrolling the signing key as a reader
+  certificate. Enrol it with `alcifra certificates enrol <cert.pem> --purpose offline-signing --device-id
+  <uuid> --device-name "<name>" [--attestation … --attestation-intermediate … --slot 9c]` or in the desktop's
+  *Enrol a certificate…* dialog (tenant setting *Let people enrol an offline-signing certificate*).
 
 **It will not quietly destroy a key.** Where the slot is occupied the command prints what is there and stops:
 
@@ -257,7 +257,8 @@ what a document archive needs in order to enrol certificates in bulk:
 Deliberately **separate from `ca-state.json`**, which holds what the CA needs to run — the CRL number and its
 revocation list — and holds no issued certificates and no e-mail addresses at all. Rows are upserted by
 serial, so re-provisioning a card replaces its row rather than adding a second. Only the public certificate is
-ever written.
+ever written. A row may carry `"purpose": "offline-signing"` for a device-bound signing certificate; a reader
+row omits it, and `alcifra certificates import` enrols reader rows only.
 
 ### Token administration (a softhsm2-util stand-in)
 

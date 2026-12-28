@@ -104,12 +104,11 @@ public sealed class YubikeyProvisioningTests
     }
 
     [Fact]
-    public void Settings_refuse_the_reader_manifest_for_an_offline_signing_certificate()
+    public void Settings_accept_a_manifest_for_an_offline_signing_certificate()
     {
-        var result = Settings(purpose: "offline-signing", manifest: "enrolments.json").Validate();
-
-        Assert.False(result.Successful);
-        Assert.Contains("reader", result.Message);
+        // The manifest records the row with purpose "offline-signing"; the reader bulk import skips it rather
+        // than enrolling a signing key as a reader certificate.
+        Assert.True(Settings(purpose: "offline-signing", manifest: "enrolments.json").Validate().Successful);
     }
 
     [Fact]

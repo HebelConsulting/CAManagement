@@ -124,15 +124,6 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
                 return ValidationResult.Error(algorithmRefusal);
             }
 
-            if (purpose == YubikeyProvisionPurpose.OfflineSigning && Manifest is { Length: > 0 })
-            {
-                return ValidationResult.Error(
-                    "--manifest records reader certificates for `alcifra certificates import`; an "
-                    + "offline-signing certificate is enrolled with `alcifra certificates enrol --purpose "
-                    + "offline-signing --device-id <uuid> --device-name <name>` or the desktop's Enrol a "
-                    + "certificate dialog.");
-            }
-
             return base.Validate();
         }
     }
@@ -223,13 +214,14 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
         // THE MANIFEST LAST, and only once the card actually holds the certificate: it is a record of what
         // was handed over, so writing it before the import would promise an enrolment that may not have
         // happened. `RunOrThrow` above is what makes "we got here" mean "the card took it".
-        if (purpose == YubikeyProvisionPurpose.Decryption && settings.Manifest is { Length: > 0 } manifestPath)
+        if (settings.Manifest is { Length: > 0 } manifestPath)
         {
             var manifest = EnrolmentManifest.Read(manifestPath);
             manifest.RecordIssued(
                 settings.Holder,
                 settings.Label ?? $"YubiKey slot {slot}",
-                issued);
+                issued,
+                purpose == YubikeyProvisionPurpose.OfflineSigning ? "offline-signing" : null);
             manifest.Write(manifestPath);
             AnsiConsole.MarkupLine($"[grey]Recorded in[/] [blue]{Markup.Escape(manifestPath)}[/].");
         }
