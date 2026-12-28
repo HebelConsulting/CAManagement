@@ -64,6 +64,24 @@ public sealed class EnrolmentManifestTests : IDisposable
     }
 
     [Fact]
+    public void An_offline_signing_row_carries_its_purpose_and_a_reader_row_omits_it()
+    {
+        using var certificate = Certificate();
+        var manifest = new EnrolmentManifest();
+        manifest.RecordIssued("anna@acme.test", "YubiKey 5C", certificate, "offline-signing");
+        manifest.Write(_path);
+
+        var issued = Assert.Single(JsonDocument.Parse(File.ReadAllText(_path)).RootElement.GetProperty("issued").EnumerateArray().ToList());
+        Assert.Equal("offline-signing", issued.GetProperty("purpose").GetString());
+
+        var reader = new EnrolmentManifest();
+        reader.RecordIssued("tom@acme.test", "YubiKey 5C", certificate);
+        reader.Write(_path);
+        var readerRow = Assert.Single(JsonDocument.Parse(File.ReadAllText(_path)).RootElement.GetProperty("issued").EnumerateArray().ToList());
+        Assert.False(readerRow.TryGetProperty("purpose", out _));
+    }
+
+    [Fact]
     public void A_private_key_is_never_written_even_when_the_certificate_object_holds_one()
     {
         // The certificate built above has its private key attached in memory, which is exactly the situation

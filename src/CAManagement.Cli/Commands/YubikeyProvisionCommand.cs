@@ -48,15 +48,23 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
         [Description("The CA certificate (PEM or DER); its subject becomes the issuer.")]
         public required string CaCert { get; init; }
 
+        [CommandOption("--purpose <decryption|offline-signing>")]
+        [Description("What the certificate is for: decryption (Key Management slot 9d, default) or "
+            + "offline-signing (Digital Signature slot 9c; a DigitalSignature-only certificate for offline "
+            + "write-back batches).")]
+        [DefaultValue("decryption")]
+        public string Purpose { get; init; } = "decryption";
+
         // NOT --slot: HsmSettings already owns that for the CA TOKEN's PKCS#11 slot, and two different
         // meanings behind one option name is how somebody re-keys a card while meaning to pick a token.
         [CommandOption("--card-slot <SLOT>")]
-        [Description("PIV slot on the card. Default 9d (Key Management) — the decryption slot.")]
-        [DefaultValue("9d")]
-        public string CardSlot { get; init; } = "9d";
+        [Description("PIV slot on the card. Defaults to 9d for decryption and 9c for offline-signing; 9a "
+            + "(PIV Authentication) is refused for offline-signing.")]
+        public string? CardSlot { get; init; }
 
         [CommandOption("--algorithm <ALGORITHM>")]
-        [Description("Key algorithm for a NEW key, as ykman spells it. Default ECCP256 (ECDH, preferred).")]
+        [Description("Key algorithm for a NEW key, as ykman spells it. Default ECCP256 (ECDH for decryption, "
+            + "ECDSA P-256 for offline-signing).")]
         [DefaultValue("ECCP256")]
         public string Algorithm { get; init; } = "ECCP256";
 
@@ -94,21 +102,49 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
         [Description("DESTROY the slot's private key and generate a new one. Irreversible.")]
         public bool RegenerateKey { get; init; }
 
-        public override ValidationResult Validate() => string.IsNullOrWhiteSpace(Holder)
-            ? ValidationResult.Error("Missing required option --holder.")
-            : base.Validate();
+        public override ValidationResult Validate()
+        {
+            if (string.IsNullOrWhiteSpace(Holder))
+            {
+                return ValidationResult.Error("Missing required option --holder.");
+            }
+
+            if (!YubikeyProvisioning.TryParsePurpose(Purpose, out var purpose))
+            {
+                return ValidationResult.Error("--purpose takes decryption or offline-signing.");
+            }
+
+            if (YubikeyProvisioning.SlotRefusal(purpose, CardSlot) is { } slotRefusal)
+            {
+                return ValidationResult.Error(slotRefusal);
+            }
+
+            if (YubikeyProvisioning.AlgorithmRefusal(purpose, Algorithm) is { } algorithmRefusal)
+            {
+                return ValidationResult.Error(algorithmRefusal);
+            }
+
+            return base.Validate();
+        }
     }
 
     protected override int Execute(CommandContext context, Settings settings, CancellationToken cancellationToken)
     {
+        if (!YubikeyProvisioning.TryParsePurpose(settings.Purpose, out var purpose))
+        {
+            AnsiConsole.MarkupLine("[red]--purpose takes decryption or offline-signing.[/]");
+            return 2;
+        }
+
         var ykman = new YkmanTool();
         AnsiConsole.MarkupLine($"[grey]ykman[/] {Markup.Escape(ykman.EnsureAvailable())}");
 
-        var slot = settings.CardSlot.ToLowerInvariant();
+        var slot = YubikeyProvisioning.SlotFor(purpose, settings.CardSlot);
+        AnsiConsole.MarkupLine($"[blue]Purpose:[/] {YubikeyProvisioning.NameOf(purpose)} (slot {slot})");
         var state = PivInfo.Read(ykman.RunOrThrow(["piv", "info"], "read the card's PIV state").All, slot);
         AnsiConsole.MarkupLine($"[blue]Card:[/] {Markup.Escape(PivInfo.Describe(state))}");
 
-        if (Refuse(state, settings) is { } refusal)
+        if (Refuse(state, settings, purpose) is { } refusal)
         {
             AnsiConsole.MarkupLine($"[yellow]Refused:[/] {Markup.Escape(refusal)}");
             return 1;
@@ -164,11 +200,16 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
             $"have the card sign a certificate request for slot {slot}");
 
         var certificateFile = $"{stem}.crt";
-        var issued = Issue(settings, csrFile, certificateFile);
+        var issued = Issue(settings, csrFile, certificateFile, purpose);
 
         ykman.RunOrThrow(
             [.. Credentials(settings), "piv", "certificates", "import", slot, certificateFile],
             $"import the issued certificate into slot {slot}");
+
+        if (purpose == YubikeyProvisionPurpose.OfflineSigning)
+        {
+            ExportAttestation(ykman, slot, stem);
+        }
 
         // THE MANIFEST LAST, and only once the card actually holds the certificate: it is a record of what
         // was handed over, so writing it before the import would promise an enrolment that may not have
@@ -179,7 +220,8 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
             manifest.RecordIssued(
                 settings.Holder,
                 settings.Label ?? $"YubiKey slot {slot}",
-                issued);
+                issued,
+                purpose == YubikeyProvisionPurpose.OfflineSigning ? "offline-signing" : null);
             manifest.Write(manifestPath);
             AnsiConsole.MarkupLine($"[grey]Recorded in[/] [blue]{Markup.Escape(manifestPath)}[/].");
         }
@@ -193,7 +235,49 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
             + $"keyUsage [yellow]{issued.Extensions.OfType<X509KeyUsageExtension>().FirstOrDefault()?.KeyUsages}[/], "
             + $"certificate [blue]{Markup.Escape(certificateFile)}[/]");
 
+        if (purpose == YubikeyProvisionPurpose.OfflineSigning)
+        {
+            AnsiConsole.MarkupLine(
+                $"  enrol it with [blue]alcifra certificates enrol {Markup.Escape(certificateFile)} --purpose "
+                + "offline-signing --device-id <device-uuid> --device-name \"<device-name>\" "
+                + $"[--attestation {Markup.Escape(stem)}-attestation.pem --attestation-intermediate "
+                + $"{Markup.Escape(stem)}-f9.pem --slot {slot}][/] — or in the desktop's Enrol a certificate "
+                + "dialog where offline-signing self-service is on.");
+        }
+
         return 0;
+    }
+
+    /// <summary>
+    /// Writes the PIV attestation of the freshly provisioned slot and the token's F9 certificate, when the card
+    /// offers them. A card that cannot attest still has a usable signing key where the tenant admits unattested
+    /// certificates; the failure is a warning, not a failed provisioning.
+    /// </summary>
+    private static void ExportAttestation(YkmanTool ykman, string slot, string stem)
+    {
+        var attestationFile = $"{stem}-attestation.pem";
+        if (ykman.Run(["piv", "keys", "attest", slot, attestationFile]).Succeeded)
+        {
+            AnsiConsole.MarkupLine($"[grey]Slot attestation written to[/] [blue]{Markup.Escape(attestationFile)}[/].");
+        }
+        else
+        {
+            AnsiConsole.MarkupLine(
+                "[yellow]Warning:[/] the card did not produce an attestation certificate for this key; "
+                + "the tenant must admit certificates without attestation, or supply attestation from its own tool.");
+        }
+
+        var f9File = $"{stem}-f9.pem";
+        if (ykman.Run(["piv", "certificates", "export", "f9", f9File]).Succeeded)
+        {
+            AnsiConsole.MarkupLine($"[grey]Token attestation certificate written to[/] [blue]{Markup.Escape(f9File)}[/].");
+        }
+        else
+        {
+            AnsiConsole.MarkupLine(
+                "[yellow]Warning:[/] the card did not export its attestation certificate (slot f9); "
+                + "an attestation chain may be incomplete.");
+        }
     }
 
     /// <summary>Why this card must not be touched yet, or null to proceed.</summary>
@@ -202,15 +286,17 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
     /// and say which flag to re-run with. A refusal that does not name the occupant leaves the operator to
     /// find out by overwriting it.
     /// </remarks>
-    private static string? Refuse(PivSlotState state, Settings settings)
+    private static string? Refuse(PivSlotState state, Settings settings, YubikeyProvisionPurpose purpose)
     {
         if (settings is { Force: false, RegenerateKey: false }
             && (state.HasCertificate || !state.SafeToGenerateWithoutForce))
         {
+            var loss = purpose == YubikeyProvisionPurpose.OfflineSigning
+                ? "anything signed with it can no longer be verified against this device"
+                : "anything encrypted to it becomes unreadable";
             return $"{PivInfo.Describe(state)}. Re-run with [blue]--force[/] to replace the certificate and "
                 + "KEEP the key (the repair for a certificate with the wrong key usage), or "
-                + "[blue]--regenerate-key[/] to replace the key as well — which destroys it, and anything "
-                + "encrypted to it becomes unreadable.";
+                + $"[blue]--regenerate-key[/] to replace the key as well — which destroys it, and {loss}.";
         }
 
         return null;
@@ -224,7 +310,8 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
     /// otherwise cross a process boundary on argv, and one flow that can fail halfway is easier to reason
     /// about than two.
     /// </remarks>
-    private static X509Certificate2 Issue(Settings settings, string csrFile, string outFile)
+    private static X509Certificate2 Issue(
+        Settings settings, string csrFile, string outFile, YubikeyProvisionPurpose purpose)
     {
         using var hsm = new HsmCa();
         var session = hsm.OpenLoggedInSession(settings, settings.Pin);
@@ -233,9 +320,11 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
         var issuer = X509Names.SubjectOf(File.ReadAllBytes(settings.CaCert));
         var csr = CertificateSigningRequest.Decode(IssueCommand.ReadDer(csrFile)); // verifies proof of possession
 
-        // THE WHOLE POINT OF #18: the usage follows the KEY. An EC key agrees, an RSA key transports, and
-        // the caller does not get to name the bit.
-        var purpose = CertificatePurpose.For(CertificateProfile.KeyManagement, csr.SubjectPublicKeyInfo.AlgorithmOid);
+        // THE WHOLE POINT OF #18: the usage follows the purpose and the KEY. A decryption EC key agrees, an
+        // RSA key transports; an offline-signing certificate is DigitalSignature-only with no EKU (the core's
+        // signing policy refuses envelope bits and an encryption-only EKU).
+        var certificatePurpose = CertificatePurpose.For(
+            YubikeyProvisioning.ProfileOf(purpose), csr.SubjectPublicKeyInfo.AlgorithmOid);
 
         var der = new CertificateBuilder
         {
@@ -246,8 +335,10 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
             Extensions =
             [
                 CertificateExtensions.BasicConstraints(isCa: false),
-                CertificateExtensions.KeyUsage(purpose.KeyUsage),
-                CertificateExtensions.ExtendedKeyUsage([.. purpose.ExtendedKeyUsages]),
+                CertificateExtensions.KeyUsage(certificatePurpose.KeyUsage),
+                .. certificatePurpose.ExtendedKeyUsages.Count > 0
+                    ? new[] { CertificateExtensions.ExtendedKeyUsage([.. certificatePurpose.ExtendedKeyUsages]) }
+                    : [],
                 CertificateExtensions.SubjectKeyIdentifier(csr.SubjectPublicKeyInfo.ComputeKeyIdentifier()),
                 CertificateExtensions.AuthorityKeyIdentifier(caSpki.ComputeKeyIdentifier()),
                 .. csr.RequestedExtensions.Where(e => e.Oid == Oids.SubjectAlternativeName),

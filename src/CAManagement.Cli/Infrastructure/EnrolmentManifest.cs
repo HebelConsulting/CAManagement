@@ -59,6 +59,14 @@ public sealed class EnrolmentManifest
         /// <summary>The certificate, PEM-encoded. Never a private key.</summary>
         [JsonPropertyName("certificatePem")]
         public string CertificatePem { get; set; } = string.Empty;
+
+        /// <summary>
+        /// What the certificate is for: omitted for a reader certificate (the manifest's original row shape),
+        /// <c>"offline-signing"</c> for a device-bound signing certificate. The bulk import enrols reader rows
+        /// only and skips a row carrying another purpose rather than mis-enrolling it as a reader.
+        /// </summary>
+        [JsonPropertyName("purpose")]
+        public string? Purpose { get; set; }
     }
 
     public sealed class RevokedEntry
@@ -119,7 +127,7 @@ public sealed class EnrolmentManifest
     /// <summary>
     /// Records an issuance, replacing any row with the same serial.
     /// </summary>
-    public void RecordIssued(string holder, string label, X509Certificate2 certificate)
+    public void RecordIssued(string holder, string label, X509Certificate2 certificate, string? purpose = null)
     {
         var serial = SerialOf(certificate);
         Issued.RemoveAll(existing => string.Equals(existing.Serial, serial, StringComparison.Ordinal));
@@ -133,6 +141,7 @@ public sealed class EnrolmentManifest
             // something an operator copies to another machine and POSTs over a wire; the consumer refuses a
             // manifest containing one, and this is the side that must never write one.
             CertificatePem = X509Pem(certificate),
+            Purpose = purpose,
         });
     }
 
