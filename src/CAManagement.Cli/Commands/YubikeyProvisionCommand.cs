@@ -37,8 +37,12 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
     public sealed class Settings : HsmLoginSettings
     {
         [CommandOption("--holder <EMAIL>")]
-        [Description("Who the certificate is for; becomes the subject CN and the manifest's address.")]
+        [Description("Who the certificate is for; becomes the rfc822Name SAN and the manifest's address.")]
         public required string Holder { get; init; }
+
+        [CommandOption("--holder-name <NAME>")]
+        [Description("The person's display name for the subject CN. Defaults to --holder when omitted.")]
+        public string? HolderName { get; init; }
 
         [CommandOption("--ca-label <LABEL>")]
         [Description("Token label of the CA key pair that signs the certificate.")]
@@ -196,7 +200,7 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
         ykman.RunOrThrow(
             [.. Credentials(settings, managementKey: false),
              "piv", "certificates", "request", slot, publicKeyFile, csrFile,
-             "-s", $"CN={settings.Holder}"],
+             "-s", $"CN={SubjectCommonName(settings)}"],
             $"have the card sign a certificate request for slot {slot}");
 
         var certificateFile = $"{stem}.crt";
@@ -302,6 +306,25 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
         return null;
     }
 
+    /// <summary>The subject CN: the holder's display name where given, otherwise the holder's address.</summary>
+    internal static string SubjectCommonName(Settings settings) =>
+        settings.HolderName is { Length: > 0 } name && !string.IsNullOrWhiteSpace(name) ? name.Trim() : settings.Holder;
+
+    /// <summary>
+    /// The subject alternative names: the holder's rfc822Name when the holder is an e-mail address, else whatever
+    /// SAN the card requested. The e-mail SAN is what modern clients and Alcifra's strict binding read first.
+    /// </summary>
+    internal static IEnumerable<CertificateExtension> SubjectAlternativeNamesFor(
+        string holder, IEnumerable<CertificateExtension> requested)
+    {
+        if (holder.Contains('@'))
+        {
+            return [CertificateExtensions.SubjectAlternativeName(GeneralName.Email(holder))];
+        }
+
+        return requested.Where(e => e.Oid == Oids.SubjectAlternativeName);
+    }
+
     /// <summary>
     /// Issues the decryption certificate from the card's own request, signed by the token-resident CA key.
     /// </summary>
@@ -341,7 +364,7 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
                     : [],
                 CertificateExtensions.SubjectKeyIdentifier(csr.SubjectPublicKeyInfo.ComputeKeyIdentifier()),
                 CertificateExtensions.AuthorityKeyIdentifier(caSpki.ComputeKeyIdentifier()),
-                .. csr.RequestedExtensions.Where(e => e.Oid == Oids.SubjectAlternativeName),
+                .. SubjectAlternativeNamesFor(settings.Holder, csr.RequestedExtensions),
             ],
         }.Sign(issuer, signer);
 

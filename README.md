@@ -183,6 +183,11 @@ caconsole yubikey provision --holder anna@acme.test \
 One command for the whole card: it generates an **ECCP256** key in PIV slot **9d** (Key Management), has the
 **card** sign a certificate request, issues a certificate for that key, imports it, and reads the slot back.
 
+**Subject and e-mail address.** `--holder` supplies the e-mail address, written into the certificate's
+`rfc822Name` subject alternative name (the authoritative place under RFC 5280; the subject `emailAddress`
+attribute is deprecated and is not used). Pass `--holder-name "Florian Hebel"` to put the person's display
+name in the subject CN instead of the address.
+
 **What the certificate declares, and why it matters.** The slot's job is to be the recipient of encrypted
 content, so the certificate carries `keyAgreement` for an EC key or `keyEncipherment` for an RSA one — never
 `digitalSignature`, which is the one bit that does not apply. The bit is **derived from the key**, not chosen:
@@ -198,6 +203,7 @@ certificate:
 
 ```bash
 caconsole yubikey provision --purpose offline-signing --holder anna@acme.test \
+    --holder-name "Anna Example" \
     --token-label ca-token --pin "$CA_PIN" --ca-label ca-root --ca-cert ca.crt \
     --label "YubiKey 5C" --out-dir ./offline-signing
 ```

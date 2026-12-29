@@ -1,3 +1,4 @@
+using System.Text;
 using CAManagement.Cli.Commands;
 using CAManagement.X509;
 
@@ -89,6 +90,25 @@ public sealed class YubikeyProvisioningTests
         Assert.NotNull(YubikeyProvisioning.AlgorithmRefusal(YubikeyProvisionPurpose.OfflineSigning, algorithm));
 
     [Fact]
+    public void The_holder_name_becomes_the_subject_common_name()
+    {
+        var settings = Settings(holderName: "Florian Hebel");
+
+        Assert.Equal("Florian Hebel", YubikeyProvisionCommand.SubjectCommonName(settings));
+        Assert.Equal("anna@example.test", YubikeyProvisionCommand.SubjectCommonName(Settings()));
+    }
+
+    [Fact]
+    public void The_subject_alternative_name_carries_the_holder_email_for_modern_readers()
+    {
+        var san = Assert.Single(YubikeyProvisionCommand.SubjectAlternativeNamesFor(
+            "florian.hebel@hebel.dev", []));
+
+        Assert.Equal(Oids.SubjectAlternativeName, san.Oid);
+        Assert.Contains("florian.hebel@hebel.dev", Encoding.ASCII.GetString(san.Value), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Settings_refuse_an_offline_signing_certificate_in_slot_9a()
     {
         var result = Settings(purpose: "offline-signing", cardSlot: "9a").Validate();
@@ -132,10 +152,12 @@ public sealed class YubikeyProvisioningTests
     }
 
     private static YubikeyProvisionCommand.Settings Settings(
-        string purpose = "decryption", string? cardSlot = null, string? manifest = null, string algorithm = "ECCP256") =>
+        string purpose = "decryption", string? cardSlot = null, string? manifest = null, string algorithm = "ECCP256",
+        string? holderName = null) =>
         new()
         {
             Holder = "anna@example.test",
+            HolderName = holderName,
             CaLabel = "ca-token",
             CaCert = "ca.crt",
             Pin = "1234",
