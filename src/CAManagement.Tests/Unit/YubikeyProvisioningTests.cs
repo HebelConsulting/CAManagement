@@ -102,10 +102,34 @@ public sealed class YubikeyProvisioningTests
     public void The_subject_alternative_name_carries_the_holder_email_for_modern_readers()
     {
         var san = Assert.Single(YubikeyProvisionCommand.SubjectAlternativeNamesFor(
-            "florian.hebel@hebel.dev", []));
+            "florian.hebel@hebel.dev", [], []));
 
         Assert.Equal(Oids.SubjectAlternativeName, san.Oid);
         Assert.Contains("florian.hebel@hebel.dev", Encoding.ASCII.GetString(san.Value), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_subject_alternative_name_carries_the_holder_and_every_additional_san_email_once()
+    {
+        var san = Assert.Single(YubikeyProvisionCommand.SubjectAlternativeNamesFor(
+            "florian.hebel@hebel.dev",
+            ["florian.hebel@hebel.it", "florian@get.alcifra.com", "FLORIAN.HEBEL@HEBEL.DEV"],
+            []));
+
+        var raw = Encoding.ASCII.GetString(san.Value);
+        Assert.Equal(1, raw.Split("florian.hebel@hebel.dev", StringSplitOptions.None).Length - 1);
+        Assert.Contains("florian.hebel@hebel.it", raw, StringComparison.Ordinal);
+        Assert.Contains("florian@get.alcifra.com", raw, StringComparison.Ordinal);
+        Assert.Equal(0, raw.Split("FLORIAN.HEBEL@HEBEL.DEV", StringSplitOptions.None).Length - 1);
+    }
+
+    [Fact]
+    public void Settings_refuse_a_san_email_that_is_not_an_address()
+    {
+        var result = Settings(sanEmails: ["not-an-address"]).Validate();
+
+        Assert.False(result.Successful);
+        Assert.Contains("--san-email", result.Message);
     }
 
     [Fact]
@@ -153,11 +177,12 @@ public sealed class YubikeyProvisioningTests
 
     private static YubikeyProvisionCommand.Settings Settings(
         string purpose = "decryption", string? cardSlot = null, string? manifest = null, string algorithm = "ECCP256",
-        string? holderName = null) =>
+        string? holderName = null, string[]? sanEmails = null) =>
         new()
         {
             Holder = "anna@example.test",
             HolderName = holderName,
+            SanEmails = sanEmails ?? [],
             CaLabel = "ca-token",
             CaCert = "ca.crt",
             Pin = "1234",
