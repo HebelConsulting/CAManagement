@@ -186,7 +186,10 @@ One command for the whole card: it generates an **ECCP256** key in PIV slot **9d
 **Subject and e-mail address.** `--holder` supplies the e-mail address, written into the certificate's
 `rfc822Name` subject alternative name (the authoritative place under RFC 5280; the subject `emailAddress`
 attribute is deprecated and is not used). Pass `--holder-name "Florian Hebel"` to put the person's display
-name in the subject CN instead of the address.
+name in the subject CN instead of the address. Add `--san-email <EMAIL>` (repeatable) for further addresses the
+same person holds — the certificate carries one `rfc822Name` per distinct address, so a single key satisfies
+strict binding in every environment whose account address or alias is any of them (core ADR 1292); `--holder`
+is always included when it is an address, and the manifest row still names `--holder`.
 
 **What the certificate declares, and why it matters.** The slot's job is to be the recipient of encrypted
 content, so the certificate carries `keyAgreement` for an EC key or `keyEncipherment` for an RSA one — never

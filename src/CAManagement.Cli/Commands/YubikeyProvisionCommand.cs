@@ -44,6 +44,10 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
         [Description("The person's display name for the subject CN. Defaults to --holder when omitted.")]
         public string? HolderName { get; init; }
 
+        [CommandOption("--san-email <EMAIL>")]
+        [Description("An additional rfc822Name SAN e-mail address (repeatable). --holder is always included when it is an e-mail address.")]
+        public string[] SanEmails { get; init; } = [];
+
         [CommandOption("--ca-label <LABEL>")]
         [Description("Token label of the CA key pair that signs the certificate.")]
         public required string CaLabel { get; init; }
@@ -111,6 +115,11 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
             if (string.IsNullOrWhiteSpace(Holder))
             {
                 return ValidationResult.Error("Missing required option --holder.");
+            }
+
+            if (SanEmails.Any(email => string.IsNullOrWhiteSpace(email) || !email.Trim().Contains('@')))
+            {
+                return ValidationResult.Error("--san-email expects an e-mail address (repeat --san-email for each additional address).");
             }
 
             if (!YubikeyProvisioning.TryParsePurpose(Purpose, out var purpose))
@@ -311,15 +320,31 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
         settings.HolderName is { Length: > 0 } name && !string.IsNullOrWhiteSpace(name) ? name.Trim() : settings.Holder;
 
     /// <summary>
-    /// The subject alternative names: the holder's rfc822Name when the holder is an e-mail address, else whatever
-    /// SAN the card requested. The e-mail SAN is what modern clients and Alcifra's strict binding read first.
+    /// The subject alternative names: one rfc822Name per distinct e-mail address — the holder's own when it is an
+    /// e-mail address, plus every <c>--san-email</c> — else whatever SAN the card requested. Several rfc822Name
+    /// entries let one certificate satisfy strict binding in every tenant whose account address (or alias) is any
+    /// of them.
     /// </summary>
     internal static IEnumerable<CertificateExtension> SubjectAlternativeNamesFor(
-        string holder, IEnumerable<CertificateExtension> requested)
+        string holder, IEnumerable<string> sanEmails, IEnumerable<CertificateExtension> requested)
     {
-        if (holder.Contains('@'))
+        var emails = new List<string>();
+        if (holder.Trim() is { Length: > 0 } primary && primary.Contains('@'))
         {
-            return [CertificateExtensions.SubjectAlternativeName(GeneralName.Email(holder))];
+            emails.Add(primary);
+        }
+
+        foreach (var email in sanEmails.Select(e => e.Trim()).Where(e => e.Length > 0))
+        {
+            if (!emails.Contains(email, StringComparer.OrdinalIgnoreCase))
+            {
+                emails.Add(email);
+            }
+        }
+
+        if (emails.Count > 0)
+        {
+            return [CertificateExtensions.SubjectAlternativeName([.. emails.Select(GeneralName.Email)])];
         }
 
         return requested.Where(e => e.Oid == Oids.SubjectAlternativeName);
@@ -364,7 +389,7 @@ public sealed class YubikeyProvisionCommand : Command<YubikeyProvisionCommand.Se
                     : [],
                 CertificateExtensions.SubjectKeyIdentifier(csr.SubjectPublicKeyInfo.ComputeKeyIdentifier()),
                 CertificateExtensions.AuthorityKeyIdentifier(caSpki.ComputeKeyIdentifier()),
-                .. SubjectAlternativeNamesFor(settings.Holder, csr.RequestedExtensions),
+                .. SubjectAlternativeNamesFor(settings.Holder, settings.SanEmails, csr.RequestedExtensions),
             ],
         }.Sign(issuer, signer);
 
